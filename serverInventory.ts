@@ -526,6 +526,15 @@ export interface RegisterInventoryOptions {
   getAppsScriptUrl?: () => string | null;
 }
 
+function getEnvAdminPasscode(): string | null {
+  return (
+    process.env.ADMIN_PASSCODE?.trim() ||
+    process.env.ADMIN?.trim() ||
+    process.env.admin?.trim() ||
+    null
+  );
+}
+
 export function registerInventoryRoutes(
   app: Express,
   options: RegisterInventoryOptions = {},
@@ -535,7 +544,7 @@ export function registerInventoryRoutes(
 
   // Admin Auth Status (public check, never leaks secrets)
   app.get('/api/admin/status', (req, res) => {
-    const envPasscode = process.env.ADMIN_PASSCODE?.trim();
+    const envPasscode = getEnvAdminPasscode();
     const session = verifyBearerSession(req);
     res.json({
       envConfigured: Boolean(envPasscode),
@@ -546,9 +555,9 @@ export function registerInventoryRoutes(
     });
   });
 
-  // First-run Admin Setup / Claim (locked once claimed OR whenever ADMIN_PASSCODE is set)
+  // First-run Admin Setup / Claim (locked once claimed OR whenever an admin secret is set)
   app.post('/api/admin/setup', (req, res) => {
-    if (process.env.ADMIN_PASSCODE?.trim()) {
+    if (getEnvAdminPasscode()) {
       res.status(403).json({
         error: 'Admin passcode is already configured in server secrets. Please sign in.',
       });
@@ -603,7 +612,7 @@ export function registerInventoryRoutes(
       return;
     }
 
-    const envPasscode = process.env.ADMIN_PASSCODE?.trim();
+    const envPasscode = getEnvAdminPasscode();
     if (envPasscode) {
       if (!safeCompareText(password, envPasscode)) {
         recordBucketEvent(loginFailBuckets, ipKey, LOGIN_WINDOW_MS);
@@ -652,10 +661,10 @@ export function registerInventoryRoutes(
       return;
     }
 
-    if (process.env.ADMIN_PASSCODE?.trim()) {
+    if (getEnvAdminPasscode()) {
       res.status(400).json({
         error:
-          'Admin login is currently controlled by ADMIN_PASSCODE in Settings → Secrets. Update that secret to change the passcode.',
+          'Admin login is currently controlled by your admin secret in Settings → Secrets. Update that secret to change the passcode.',
       });
       return;
     }
