@@ -695,7 +695,7 @@ export const PRODUCTS: Product[] = [
     productType: 'pendant ,earrings',
     color: 'Rose gold',
     inStock: true,
-    image: '/assets/images/img_29_obj583_832x832.png',
+    image: '/assets/aistudio/image-2_9a8e13f0.png',
     collections: ['Casual Wear', 'Daily Wear', 'Date Night'],
     occasions: ['Birthday Gift', 'Rakhabandhan Gifts For Sister', 'Valentines Day', 'Date Night'],
     description:
