@@ -890,14 +890,14 @@ export const PRODUCTS: Product[] = [
     productType: 'pendant ,earrings',
     color: 'Rose gold',
     inStock: false,
-    image: '/assets/images/img_35_obj681_832x832.png',
+    image: '/assets/aistudio/image-1_abaa2522.jpg',
     variants: [
       {
         id: 'rosegold',
         label: 'Rose gold',
         color: 'Rose gold',
         swatchHex: '#E0A38A',
-        image: '/assets/images/img_35_obj681_832x832.png',
+        image: '/assets/aistudio/image-1_abaa2522.jpg',
       },
       {
         id: 'silver',
