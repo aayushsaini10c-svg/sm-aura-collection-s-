@@ -13,6 +13,7 @@ export interface AdminStatus {
   claimed: boolean;
   authenticated: boolean;
   adminEmail: string | null;
+  resetEmailConfigured?: boolean;
 }
 
 export interface InventorySummary {
@@ -150,6 +151,30 @@ export async function loginAdmin(
   }
   setAdminToken(data.token);
   return { token: data.token, adminEmail: data.adminEmail };
+}
+
+export async function requestAdminPasswordReset(
+  email: string,
+): Promise<{ ok: boolean; message: string }> {
+  const res = await fetch('/api/admin/forgot-password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email }),
+  });
+  const data = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    message?: string;
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'Could not send reset code email right now.');
+  }
+  return {
+    ok: Boolean(data.ok),
+    message:
+      data.message ||
+      'If that email matches the registered admin account, a new login code has been sent.',
+  };
 }
 
 export async function logoutAdmin(): Promise<void> {
@@ -458,3 +483,358 @@ export function exportInventoryReportToCsv(report: InventoryReport): string {
   URL.revokeObjectURL(url);
   return fileName;
 }
+
+function makeReportHeaderCell(value: string): CellObject {
+  return {
+    value,
+    fontWeight: 'bold',
+    backgroundColor: '#9C1B57',
+    textColor: '#FFFFFF',
+    align: 'left',
+  };
+}
+
+function stockStatusLabel(p: InventoryProduct): string {
+  if (p.stockQty === 0) return 'Out of Stock';
+  if (p.stockQty <= p.lowStockThreshold) return 'Low Stock';
+  return 'In Stock';
+}
+
+function buildStockSheetData(products: InventoryProduct[]): Row[] {
+  const headers: Row = [
+    makeReportHeaderCell('SKU'),
+    makeReportHeaderCell('Product Name'),
+    makeReportHeaderCell('Type'),
+    makeReportHeaderCell('Color'),
+    makeReportHeaderCell('Stock Qty'),
+    makeReportHeaderCell('Low Alert'),
+    makeReportHeaderCell('Status'),
+    makeReportHeaderCell('Purchase Price (INR)'),
+    makeReportHeaderCell('Sale Price (INR)'),
+    makeReportHeaderCell('Stock Cost Value (INR)'),
+    makeReportHeaderCell('Stock Sale Value (INR)'),
+    makeReportHeaderCell('Defective Logged'),
+  ];
+
+  const rows: Row[] = products.map((p) => [
+    { value: sanitizeCell(p.sku) },
+    { value: sanitizeCell(p.title) },
+    { value: sanitizeCell(p.productType) },
+    { value: sanitizeCell(p.color) },
+    { type: Number, value: p.stockQty },
+    { type: Number, value: p.lowStockThreshold },
+    { value: stockStatusLabel(p) },
+    { type: Number, value: p.purchasePrice, format: '#,##0.00' },
+    { type: Number, value: p.price, format: '#,##0.00' },
+    { type: Number, value: Number((p.purchasePrice * p.stockQty).toFixed(2)), format: '#,##0.00' },
+    { type: Number, value: Number((p.price * p.stockQty).toFixed(2)), format: '#,##0.00' },
+    { type: Number, value: p.defectiveCount || 0 },
+  ]);
+
+  return [headers, ...rows];
+}
+
+function buildReturnsSheetData(returns: ReturnRecord[]): Row[] {
+  const headers: Row = [
+    makeReportHeaderCell('Return Ref'),
+    makeReportHeaderCell('Date'),
+    makeReportHeaderCell('Order ID'),
+    makeReportHeaderCell('SKU'),
+    makeReportHeaderCell('Product Name'),
+    makeReportHeaderCell('Qty'),
+    makeReportHeaderCell('Condition'),
+    makeReportHeaderCell('Remarks / Return Condition'),
+    makeReportHeaderCell('Recorded By'),
+  ];
+
+  const rows: Row[] = returns.map((r) => [
+    { value: sanitizeCell(r.id) },
+    { value: sanitizeCell(r.recordedAt.slice(0, 10)) },
+    { value: sanitizeCell(r.orderId || '—') },
+    { value: sanitizeCell(r.sku) },
+    { value: sanitizeCell(r.productTitle) },
+    { type: Number, value: r.quantity },
+    { value: r.condition === 'defective' ? 'Defective (Not Restocked)' : 'Restocked' },
+    { value: sanitizeCell(r.remarks) },
+    { value: sanitizeCell(r.recordedBy) },
+  ]);
+
+  return [headers, ...rows];
+}
+
+function triggerCsvDownload(csvContent: string, fileName: string): string {
+  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+  return fileName;
+}
+
+function todayStamp(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export async function exportStockReportToExcel(products: InventoryProduct[]): Promise<string> {
+  const fileName = `SM-Aura-Stock-Report-${todayStamp()}.xlsx`;
+  await writeXlsxFile([
+    {
+      sheet: 'Current Stock',
+      data: buildStockSheetData(products),
+      columns: [
+        { width: 12 },
+        { width: 34 },
+        { width: 16 },
+        { width: 12 },
+        { width: 10 },
+        { width: 10 },
+        { width: 14 },
+        { width: 18 },
+        { width: 16 },
+        { width: 20 },
+        { width: 20 },
+        { width: 15 },
+      ],
+    },
+  ]).toFile(fileName);
+  return fileName;
+}
+
+export function exportStockReportToCsv(products: InventoryProduct[]): string {
+  const headers = [
+    'SKU',
+    'Product Name',
+    'Type',
+    'Color',
+    'Stock Qty',
+    'Low Alert',
+    'Status',
+    'Purchase Price (INR)',
+    'Sale Price (INR)',
+    'Stock Cost Value (INR)',
+    'Stock Sale Value (INR)',
+    'Defective Logged',
+  ];
+  const rows = products.map((p) =>
+    [
+      p.sku,
+      p.title,
+      p.productType,
+      p.color,
+      p.stockQty,
+      p.lowStockThreshold,
+      stockStatusLabel(p),
+      p.purchasePrice.toFixed(2),
+      p.price.toFixed(2),
+      (p.purchasePrice * p.stockQty).toFixed(2),
+      (p.price * p.stockQty).toFixed(2),
+      p.defectiveCount || 0,
+    ]
+      .map(escapeCsvCell)
+      .join(','),
+  );
+  return triggerCsvDownload(
+    [headers.map(escapeCsvCell).join(','), ...rows].join('\r\n'),
+    `SM-Aura-Stock-Report-${todayStamp()}.csv`,
+  );
+}
+
+export async function exportReturnsReportToExcel(returns: ReturnRecord[]): Promise<string> {
+  const fileName = `SM-Aura-Returns-Report-${todayStamp()}.xlsx`;
+  await writeXlsxFile([
+    {
+      sheet: 'Returns & Defective',
+      data: buildReturnsSheetData(returns),
+      columns: [
+        { width: 14 },
+        { width: 14 },
+        { width: 14 },
+        { width: 12 },
+        { width: 32 },
+        { width: 8 },
+        { width: 24 },
+        { width: 38 },
+        { width: 24 },
+      ],
+    },
+  ]).toFile(fileName);
+  return fileName;
+}
+
+export function exportReturnsReportToCsv(returns: ReturnRecord[]): string {
+  const headers = [
+    'Return Ref',
+    'Date',
+    'Order ID',
+    'SKU',
+    'Product Name',
+    'Qty',
+    'Condition',
+    'Remarks / Return Condition',
+    'Recorded By',
+  ];
+  const rows = returns.map((r) =>
+    [
+      r.id,
+      r.recordedAt.slice(0, 10),
+      r.orderId || '',
+      r.sku,
+      r.productTitle,
+      r.quantity,
+      r.condition === 'defective' ? 'Defective (Not Restocked)' : 'Restocked',
+      r.remarks,
+      r.recordedBy,
+    ]
+      .map(escapeCsvCell)
+      .join(','),
+  );
+  return triggerCsvDownload(
+    [headers.map(escapeCsvCell).join(','), ...rows].join('\r\n'),
+    `SM-Aura-Returns-Report-${todayStamp()}.csv`,
+  );
+}
+
+export async function exportFullInventoryToExcel(
+  products: InventoryProduct[],
+  orders: InventoryOrderLedgerEntry[],
+  returns: ReturnRecord[],
+): Promise<string> {
+  const totalUnits = products.reduce((sum, p) => sum + p.stockQty, 0);
+  const lowCount = products.filter(
+    (p) => p.stockQty > 0 && p.stockQty <= p.lowStockThreshold,
+  ).length;
+  const outCount = products.filter((p) => p.stockQty === 0).length;
+  const defectiveTotal = products.reduce((sum, p) => sum + (p.defectiveCount || 0), 0);
+  const stockCostValue = Number(
+    products.reduce((sum, p) => sum + p.purchasePrice * p.stockQty, 0).toFixed(2),
+  );
+  const stockSaleValue = Number(
+    products.reduce((sum, p) => sum + p.price * p.stockQty, 0).toFixed(2),
+  );
+  const totalOrderRevenue = Number(
+    orders.reduce((sum, o) => sum + o.totalSalePrice, 0).toFixed(2),
+  );
+  const totalOrderCost = Number(
+    orders.reduce((sum, o) => sum + o.totalPurchasePrice, 0).toFixed(2),
+  );
+
+  const summaryRows: Row[] = [
+    [makeReportHeaderCell('Inventory Overview Metric'), makeReportHeaderCell('Value')],
+    [{ value: 'Generated On', fontWeight: 'bold' }, { value: todayStamp() }],
+    [{ value: 'Total SKUs', fontWeight: 'bold' }, { type: Number, value: products.length }],
+    [{ value: 'Total Sellable Units in Stock', fontWeight: 'bold' }, { type: Number, value: totalUnits }],
+    [{ value: 'Low-Stock Items', fontWeight: 'bold' }, { type: Number, value: lowCount }],
+    [{ value: 'Out-of-Stock Items', fontWeight: 'bold' }, { type: Number, value: outCount }],
+    [{ value: 'Total Defective Units Logged', fontWeight: 'bold' }, { type: Number, value: defectiveTotal }],
+    [{ value: 'Stock Value at Purchase Cost (INR)', fontWeight: 'bold' }, { type: Number, value: stockCostValue, format: '#,##0.00' }],
+    [{ value: 'Stock Value at Sale Price (INR)', fontWeight: 'bold' }, { type: Number, value: stockSaleValue, format: '#,##0.00' }],
+    [{ value: 'Total Recorded Orders', fontWeight: 'bold' }, { type: Number, value: orders.length }],
+    [{ value: 'Total Sales Revenue (INR)', fontWeight: 'bold' }, { type: Number, value: totalOrderRevenue, format: '#,##0.00' }],
+    [{ value: 'Total Cost of Goods Sold (INR)', fontWeight: 'bold' }, { type: Number, value: totalOrderCost, format: '#,##0.00' }],
+    [{ value: 'Total Gross Profit (INR)', fontWeight: 'bold' }, { type: Number, value: Number((totalOrderRevenue - totalOrderCost).toFixed(2)), format: '#,##0.00' }],
+  ];
+
+  const orderHeaders: Row = [
+    makeReportHeaderCell('Order Date'),
+    makeReportHeaderCell('Order ID'),
+    makeReportHeaderCell('Customer'),
+    makeReportHeaderCell('Phone'),
+    makeReportHeaderCell('Items'),
+    makeReportHeaderCell('Qty'),
+    makeReportHeaderCell('Sale Price (INR)'),
+    makeReportHeaderCell('Purchase Price (INR)'),
+    makeReportHeaderCell('Profit (INR)'),
+    makeReportHeaderCell('Payment'),
+    makeReportHeaderCell('Status'),
+  ];
+
+  const orderRows: Row[] = orders.map((ord) => {
+    const itemsText = ord.items
+      .map((i) => `${i.title} [${i.sku}] x ${i.quantity}`)
+      .join('; ');
+    const profit = Number((ord.totalSalePrice - ord.totalPurchasePrice).toFixed(2));
+    return [
+      { value: sanitizeCell(ord.dateKey) },
+      { value: sanitizeCell(ord.id) },
+      { value: sanitizeCell(ord.customerName) },
+      { value: sanitizeCell(ord.customerPhone) },
+      { value: sanitizeCell(itemsText) },
+      { type: Number, value: ord.totalQty },
+      { type: Number, value: ord.totalSalePrice, format: '#,##0.00' },
+      { type: Number, value: ord.totalPurchasePrice, format: '#,##0.00' },
+      { type: Number, value: profit, format: '#,##0.00' },
+      { value: sanitizeCell(ord.paymentMethod) },
+      { value: sanitizeCell(ord.paymentStatus) },
+    ];
+  });
+
+  const fileName = `SM-Aura-Complete-Inventory-Report-${todayStamp()}.xlsx`;
+  await writeXlsxFile([
+    {
+      sheet: 'Summary',
+      data: summaryRows,
+      columns: [{ width: 38 }, { width: 24 }],
+    },
+    {
+      sheet: 'Current Stock',
+      data: buildStockSheetData(products),
+      columns: [
+        { width: 12 },
+        { width: 34 },
+        { width: 16 },
+        { width: 12 },
+        { width: 10 },
+        { width: 10 },
+        { width: 14 },
+        { width: 18 },
+        { width: 16 },
+        { width: 20 },
+        { width: 20 },
+        { width: 15 },
+      ],
+    },
+    {
+      sheet: 'Orders Ledger',
+      data: [orderHeaders, ...orderRows],
+      columns: [
+        { width: 14 },
+        { width: 14 },
+        { width: 22 },
+        { width: 16 },
+        { width: 38 },
+        { width: 8 },
+        { width: 18 },
+        { width: 20 },
+        { width: 16 },
+        { width: 14 },
+        { width: 14 },
+      ],
+    },
+    {
+      sheet: 'Returns & Defective',
+      data: buildReturnsSheetData(returns),
+      columns: [
+        { width: 14 },
+        { width: 14 },
+        { width: 14 },
+        { width: 12 },
+        { width: 32 },
+        { width: 8 },
+        { width: 24 },
+        { width: 38 },
+        { width: 24 },
+      ],
+    },
+  ]).toFile(fileName);
+
+  return fileName;
+}
+

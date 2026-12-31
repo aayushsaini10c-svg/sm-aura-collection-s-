@@ -25,8 +25,13 @@ import {
   adjustInventoryStock,
   createInventoryProduct,
   deleteInventoryProduct,
+  exportFullInventoryToExcel,
   exportInventoryReportToCsv,
   exportInventoryReportToExcel,
+  exportReturnsReportToCsv,
+  exportReturnsReportToExcel,
+  exportStockReportToCsv,
+  exportStockReportToExcel,
   fetchInventory,
   fetchInventoryReport,
   InventoryAuthError,
@@ -43,7 +48,7 @@ import type {
   ReportPeriod,
 } from '../types';
 
-type DashboardTab = 'stock' | 'returns' | 'reports';
+type DashboardTab = 'stock' | 'returns' | 'reports' | 'downloads';
 type StockFilter = 'all' | 'low' | 'out';
 
 interface InventoryDashboardProps {
@@ -176,6 +181,7 @@ export function InventoryDashboard({
   const [loadingReport, setLoadingReport] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
   const [exportingExcel, setExportingExcel] = useState(false);
+  const [busyDownload, setBusyDownload] = useState<string | null>(null);
 
   const handleAuthOrError = useCallback(
     (err: unknown, setter: (msg: string) => void, fallback: string) => {
@@ -229,7 +235,7 @@ export function InventoryDashboard({
   }, [loadInventoryData]);
 
   useEffect(() => {
-    if (activeTab === 'reports') {
+    if (activeTab === 'reports' || activeTab === 'downloads') {
       void loadReportData(reportPeriod, reportDate);
     }
   }, [activeTab, reportPeriod, reportDate, loadReportData]);
@@ -495,6 +501,18 @@ export function InventoryDashboard({
     onNotify(`Downloaded ${fileName}`);
   };
 
+  const runDownloadAction = async (key: string, fn: () => Promise<string> | string) => {
+    setBusyDownload(key);
+    try {
+      const fileName = await fn();
+      onNotify(`Downloaded ${fileName}`);
+    } catch {
+      onNotify('Download failed. Please try CSV export.');
+    } finally {
+      setBusyDownload(null);
+    }
+  };
+
   const toggleCollectionOption = (col: string) => {
     setForm((prev) => {
       const exists = prev.collections.includes(col);
@@ -599,6 +617,7 @@ export function InventoryDashboard({
             { id: 'stock', label: 'Stock & Products', icon: Package },
             { id: 'returns', label: 'Returns & Defective', icon: RotateCcw },
             { id: 'reports', label: 'Sales & Reports', icon: BarChart3 },
+            { id: 'downloads', label: 'Download Report', icon: Download },
           ] as const).map((tab) => {
             const Icon = tab.icon;
             const active = activeTab === tab.id;
@@ -1140,7 +1159,7 @@ export function InventoryDashboard({
               )}
             </div>
           </div>
-        ) : (
+        ) : activeTab === 'reports' ? (
           /* ================= TAB 3: SALES & REPORTS ================= */
           <div className="space-y-5">
             <div className="bg-white rounded-xl border border-[#EFEAE4] p-4 flex flex-wrap items-center justify-between gap-4 print:hidden">
@@ -1339,6 +1358,223 @@ export function InventoryDashboard({
                 </div>
               </>
             ) : null}
+          </div>
+        ) : (
+          /* ================= TAB 4: DOWNLOAD REPORT ================= */
+          <div className="space-y-5">
+            <div className="bg-white rounded-2xl border border-[#E4D3B3] p-5 sm:p-6 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h2 className="font-serif text-2xl sm:text-3xl text-[#1E1E1E]">
+                  Download Inventory Reports
+                </h2>
+                <p className="text-xs text-[#666] mt-1">
+                  Export your complete SM Aura Collection&apos;s inventory system—stock levels, sales &amp; profit, and returns/defective logs—in Excel (.xlsx) or CSV format.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busyDownload === 'full-xlsx'}
+                onClick={() =>
+                  void runDownloadAction('full-xlsx', () =>
+                    exportFullInventoryToExcel(products, orders, returns),
+                  )
+                }
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#15803D] hover:bg-[#166534] disabled:opacity-50 text-white text-xs sm:text-sm font-semibold cursor-pointer transition-colors shrink-0"
+              >
+                {busyDownload === 'full-xlsx' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <FileSpreadsheet className="w-4 h-4" />
+                )}
+                Download Complete Workbook (.xlsx)
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* Card 1: Complete All-in-One Workbook */}
+              <div className="bg-white rounded-2xl border border-[#EFEAE4] p-5 sm:p-6 flex flex-col justify-between gap-4">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-serif text-xl text-[#1E1E1E]">Complete Inventory Workbook</h3>
+                    <span className="text-[11px] font-semibold text-[#9C1B57] tabular-nums">
+                      4 sheets
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#666] leading-relaxed">
+                    All-in-one Excel file containing <strong>Summary</strong>, <strong>Current Stock</strong>, <strong>Orders Ledger</strong>, and <strong>Returns &amp; Defective</strong> sheets with live valuation totals.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#F4EFEA]">
+                  <button
+                    type="button"
+                    disabled={busyDownload === 'full-card'}
+                    onClick={() =>
+                      void runDownloadAction('full-card', () =>
+                        exportFullInventoryToExcel(products, orders, returns),
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#9C1B57] hover:bg-[#7A1E46] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer transition-colors"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    Excel (.xlsx)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#DED8D0] bg-white hover:bg-[#FAF6F2] text-[#333] text-xs font-semibold cursor-pointer transition-colors"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    Print / PDF
+                  </button>
+                </div>
+              </div>
+
+              {/* Card 2: Current Stock Report */}
+              <div className="bg-white rounded-2xl border border-[#EFEAE4] p-5 sm:p-6 flex flex-col justify-between gap-4">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-serif text-xl text-[#1E1E1E]">Current Stock &amp; Valuation</h3>
+                    <span className="text-[11px] font-semibold text-[#15803D] tabular-nums">
+                      {summary.totalSkus} SKUs · {summary.totalUnits} units
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#666] leading-relaxed">
+                    Every jewelry item with SKU, stock quantity, low-stock status, purchase cost, sale price, total stock value, and defective counts.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#F4EFEA]">
+                  <button
+                    type="button"
+                    disabled={busyDownload === 'stock-xlsx'}
+                    onClick={() =>
+                      void runDownloadAction('stock-xlsx', () =>
+                        exportStockReportToExcel(products),
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#15803D] hover:bg-[#166534] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer transition-colors"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    Excel (.xlsx)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyDownload === 'stock-csv'}
+                    onClick={() =>
+                      void runDownloadAction('stock-csv', () => exportStockReportToCsv(products))
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#DED8D0] bg-white hover:bg-[#FAF6F2] text-[#333] text-xs font-semibold cursor-pointer transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    CSV
+                  </button>
+                </div>
+              </div>
+
+              {/* Card 3: Sales & Purchase Report */}
+              <div className="bg-white rounded-2xl border border-[#EFEAE4] p-5 sm:p-6 flex flex-col justify-between gap-4">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-serif text-xl text-[#1E1E1E]">Sales &amp; Profit Report</h3>
+                    <span className="text-[11px] font-semibold text-[#9C1B57] tabular-nums">
+                      {report ? `${report.totalOrders} orders` : 'Loading...'}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="inline-flex rounded-lg border border-[#DED8D0] p-0.5 bg-[#FCFBF9]">
+                      {(['daily', 'weekly', 'monthly'] as ReportPeriod[]).map((period) => (
+                        <button
+                          key={period}
+                          type="button"
+                          onClick={() => setReportPeriod(period)}
+                          className={`px-3 py-1 rounded-md text-[11px] font-semibold capitalize cursor-pointer transition-colors ${
+                            reportPeriod === period
+                              ? 'bg-[#9C1B57] text-white'
+                              : 'text-[#555] hover:text-[#222]'
+                          }`}
+                        >
+                          {period}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      type="date"
+                      value={reportDate}
+                      aria-label="Report reference date"
+                      onChange={(e) => setReportDate(e.target.value)}
+                      className="px-2 py-1 rounded-lg border border-[#DED8D0] text-[11px] text-[#222] bg-white focus:outline-none focus:border-[#9C1B57]"
+                    />
+                  </div>
+                  <p className="text-xs text-[#666] leading-relaxed">
+                    {report
+                      ? `${report.rangeLabel} · Revenue ${formatInr(report.totalSalePrice)} · Cost ${formatInr(report.totalPurchasePrice)}`
+                      : 'Choose Daily, Weekly, or Monthly and download total sale price, purchase price, and profit.'}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#F4EFEA]">
+                  <button
+                    type="button"
+                    disabled={!report || loadingReport || exportingExcel}
+                    onClick={() => void handleExportExcel()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#15803D] hover:bg-[#166534] disabled:opacity-45 text-white text-xs font-semibold cursor-pointer transition-colors"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    Excel (.xlsx)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!report || loadingReport}
+                    onClick={handleExportCsv}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#DED8D0] bg-white hover:bg-[#FAF6F2] disabled:opacity-45 text-[#333] text-xs font-semibold cursor-pointer transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    CSV
+                  </button>
+                </div>
+              </div>
+
+              {/* Card 4: Returns & Defective Log */}
+              <div className="bg-white rounded-2xl border border-[#EFEAE4] p-5 sm:p-6 flex flex-col justify-between gap-4">
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-serif text-xl text-[#1E1E1E]">Returns &amp; Defective Log</h3>
+                    <span className="text-[11px] font-semibold text-[#B45309] tabular-nums">
+                      {returns.length} record{returns.length === 1 ? '' : 's'}
+                    </span>
+                  </div>
+                  <p className="text-xs text-[#666] leading-relaxed">
+                    Full audit log of manually restocked items and damaged/defective returns with inspection remarks, order references, and admin email.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#F4EFEA]">
+                  <button
+                    type="button"
+                    disabled={busyDownload === 'returns-xlsx'}
+                    onClick={() =>
+                      void runDownloadAction('returns-xlsx', () =>
+                        exportReturnsReportToExcel(returns),
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#15803D] hover:bg-[#166534] disabled:opacity-50 text-white text-xs font-semibold cursor-pointer transition-colors"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    Excel (.xlsx)
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busyDownload === 'returns-csv'}
+                    onClick={() =>
+                      void runDownloadAction('returns-csv', () =>
+                        exportReturnsReportToCsv(returns),
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#DED8D0] bg-white hover:bg-[#FAF6F2] text-[#333] text-xs font-semibold cursor-pointer transition-colors"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    CSV
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         )}
       </div>

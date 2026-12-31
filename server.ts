@@ -290,8 +290,20 @@ async function startServer(): Promise<void> {
     standardJsonParser(req, res, next);
   });
 
+  const DEFAULT_APPS_SCRIPT_ID =
+    'AKfycbwaXy9Vt4HXdnjvXA8AqEtCBvligQeBZ8ZpIco5GbL3tKXGP9ae77HRGYrFlfWvo3Hc';
+
+  function getAppsScriptUrl(): string | null {
+    const rawId =
+      process.env.GOOGLE_APPS_SCRIPT_DEPLOYMENT_ID?.trim() || DEFAULT_APPS_SCRIPT_ID;
+    if (!/^[A-Za-z0-9_-]{30,160}$/.test(rawId)) {
+      return null;
+    }
+    return `https://script.google.com/macros/s/${rawId}/exec`;
+  }
+
   // Built-in Inventory Management, Admin Auth & Reporting routes
-  registerInventoryRoutes(app);
+  registerInventoryRoutes(app, { getAppsScriptUrl });
 
   // Expose only public publishable configuration status (never secrets!)
   app.get('/api/payments/razorpay/config', (_req, res) => {
@@ -715,18 +727,6 @@ async function startServer(): Promise<void> {
   });
 
   // Google Apps Script Web App real-time order sync (server-side proxy avoids CORS/302 issues)
-  const DEFAULT_APPS_SCRIPT_ID =
-    'AKfycbwaXy9Vt4HXdnjvXA8AqEtCBvligQeBZ8ZpIco5GbL3tKXGP9ae77HRGYrFlfWvo3Hc';
-
-  function getAppsScriptUrl(): string | null {
-    const rawId =
-      process.env.GOOGLE_APPS_SCRIPT_DEPLOYMENT_ID?.trim() || DEFAULT_APPS_SCRIPT_ID;
-    if (!/^[A-Za-z0-9_-]{30,160}$/.test(rawId)) {
-      return null;
-    }
-    return `https://script.google.com/macros/s/${rawId}/exec`;
-  }
-
   function sanitizeSheetCell(value: unknown, maxLen = 400): string {
     const str = String(value ?? '')
       .replace(/[\r\n]+/g, ' ')

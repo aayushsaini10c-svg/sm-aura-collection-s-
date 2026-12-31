@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Express, NextFunction, Request, Response } from 'express';
+import nodemailer from 'nodemailer';
 import { PRODUCTS } from './src/data/catalog.ts';
 import type {
   InventoryOrderLedgerEntry,
@@ -41,6 +42,192 @@ const SESSION_SECRET =
   process.env.ADMIN_SESSION_SECRET?.trim() || crypto.randomBytes(32).toString('hex');
 
 const activeSessions = new Map<string, AdminSession>();
+
+interface RateLimitBucket {
+  timestamps: number[];
+}
+
+const RESET_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+const RESET_COOLDOWN_MS = 60 * 1000; // 60 seconds
+const RESET_MAX_PER_WINDOW = 3;
+const LOGIN_WINDOW_MS = 15 * 60 * 1000;
+const LOGIN_MAX_FAILS_PER_IP = 15;
+
+const resetBuckets = new Map<string, RateLimitBucket>();
+const loginFailBuckets = new Map<string, RateLimitBucket>();
+
+function pruneBucket(map: Map<string, RateLimitBucket>, key: string, windowMs: number): number[] {
+  const cutoff = Date.now() - windowMs;
+  const entry = map.get(key);
+  if (!entry) return [];
+  const fresh = entry.timestamps.filter((t) => t > cutoff);
+  if (fresh.length === 0) {
+    map.delete(key);
+  } else {
+    map.set(key, { timestamps: fresh });
+  }
+  return fresh;
+}
+
+function recordBucketEvent(map: Map<string, RateLimitBucket>, key: string, windowMs: number): void {
+  const fresh = pruneBucket(map, key, windowMs);
+  fresh.push(Date.now());
+  map.set(key, { timestamps: fresh });
+}
+
+function checkResetRateLimit(key: string): { allowed: boolean; retryAfterSec?: number } {
+  const recent = pruneBucket(resetBuckets, key, RESET_WINDOW_MS);
+  if (recent.length >= RESET_MAX_PER_WINDOW) {
+    const oldest = recent[0];
+    return {
+      allowed: false,
+      retryAfterSec: Math.max(1, Math.ceil((oldest + RESET_WINDOW_MS - Date.now()) / 1000)),
+    };
+  }
+  if (recent.length > 0) {
+    const latest = recent[recent.length - 1];
+    const sinceLatest = Date.now() - latest;
+    if (sinceLatest < RESET_COOLDOWN_MS) {
+      return {
+        allowed: false,
+        retryAfterSec: Math.max(1, Math.ceil((RESET_COOLDOWN_MS - sinceLatest) / 1000)),
+      };
+    }
+  }
+  return { allowed: true };
+}
+
+function generateResetCode(): string {
+  // 8 unambiguous uppercase chars (no 0/O/1/I) → 40 bits entropy
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let out = '';
+  for (let i = 0; i < 8; i += 1) {
+    out += alphabet[crypto.randomInt(0, alphabet.length)];
+  }
+  return out;
+}
+
+function getSmtpConfig(): {
+  host: string;
+  port: number;
+  secure: boolean;
+  user: string;
+  pass: string;
+  from: string;
+} | null {
+  const user = process.env.SMTP_USER?.trim();
+  const pass = process.env.SMTP_PASS?.trim();
+  if (!user || !pass) return null;
+
+  const host = process.env.SMTP_HOST?.trim() || 'smtp.gmail.com';
+  const rawPort = Number(process.env.SMTP_PORT?.trim());
+  const port = Number.isFinite(rawPort) && rawPort > 0 && rawPort < 65536 ? rawPort : 465;
+  const secure = port === 465;
+  const from = process.env.SMTP_FROM?.trim() || `SM Aura Collection's <${user}>`;
+  return { host, port, secure, user, pass, from };
+}
+
+async function sendAdminResetEmail(
+  toEmail: string,
+  code: string,
+  appsScriptUrl: string | null,
+): Promise<{ sent: true; channel: 'smtp' | 'apps_script' }> {
+  const subject = "SM Aura Collection's — New Admin Login Password";
+  const text = [
+    "Hello,",
+    "",
+    "A password reset was requested for the SM Aura Collection's Admin Inventory Panel.",
+    "",
+    `Your new admin login code / password is: ${code}`,
+    "",
+    "Use this code directly as your new password to sign in. Your previous admin password has been replaced and any active admin sessions have been signed out.",
+    "",
+    "If you did not request this reset, please review your server secrets immediately.",
+  ].join('\n');
+
+  const html = `
+    <div style="font-family: Georgia, serif; color: #222; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #EFEAE4; border-radius: 12px;">
+      <h2 style="margin: 0 0 12px; color: #9C1B57; font-size: 22px;">SM Aura Collection's</h2>
+      <p style="font-family: Arial, sans-serif; font-size: 14px; line-height: 1.6; margin: 0 0 16px;">
+        A password reset was requested for your Admin Inventory Panel. Use the code below directly as your new password to sign in:
+      </p>
+      <div style="font-family: monospace; font-size: 24px; font-weight: bold; letter-spacing: 4px; color: #1E1E1E; background: #FFF5F8; border: 1px solid #F2BFD2; border-radius: 10px; padding: 14px 18px; text-align: center; margin: 0 0 18px;">
+        ${code}
+      </div>
+      <p style="font-family: Arial, sans-serif; font-size: 12px; color: #666; line-height: 1.5; margin: 0;">
+        Your previous admin password has been replaced and all active admin sessions have been signed out.
+      </p>
+    </div>
+  `;
+
+  const smtp = getSmtpConfig();
+  if (smtp) {
+    const transporter = nodemailer.createTransport({
+      host: smtp.host,
+      port: smtp.port,
+      secure: smtp.secure,
+      auth: {
+        user: smtp.user,
+        pass: smtp.pass,
+      },
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000,
+    });
+    await transporter.sendMail({
+      from: smtp.from,
+      to: toEmail,
+      subject,
+      text,
+      html,
+    });
+    return { sent: true, channel: 'smtp' };
+  }
+
+  if (appsScriptUrl) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    try {
+      const upstream = await fetch(appsScriptUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        redirect: 'follow',
+        body: JSON.stringify({
+          action: 'admin_password_reset',
+          email: toEmail,
+          code,
+          subject,
+          text,
+        }),
+        signal: controller.signal,
+      });
+      const responseText = await upstream.text();
+      if (!upstream.ok) {
+        throw new Error('APPS_SCRIPT_FAILED');
+      }
+      if (
+        responseText.includes('Script function not found: doPost') ||
+        responseText.trim().startsWith('<')
+      ) {
+        throw new Error('APPS_SCRIPT_RESET_NOT_ENABLED');
+      }
+      let parsed: { sent?: boolean; emailSent?: boolean };
+      try {
+        parsed = JSON.parse(responseText) as { sent?: boolean; emailSent?: boolean };
+      } catch {
+        throw new Error('APPS_SCRIPT_RESET_NOT_ENABLED');
+      }
+      if (parsed.sent === true || parsed.emailSent === true) {
+        return { sent: true, channel: 'apps_script' };
+      }
+      throw new Error('APPS_SCRIPT_RESET_NOT_ENABLED');
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  throw new Error('EMAIL_NOT_CONFIGURED');
+}
 
 function ensureDirs(): void {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -335,7 +522,17 @@ function computeReport(period: ReportPeriod, rawDate?: string): InventoryReport 
   };
 }
 
-export function registerInventoryRoutes(app: Express): void {
+export interface RegisterInventoryOptions {
+  getAppsScriptUrl?: () => string | null;
+}
+
+export function registerInventoryRoutes(
+  app: Express,
+  options: RegisterInventoryOptions = {},
+): void {
+  const resolveAppsScriptUrl = (): string | null =>
+    options.getAppsScriptUrl ? options.getAppsScriptUrl() : null;
+
   // Admin Auth Status (public check, never leaks secrets)
   app.get('/api/admin/status', (req, res) => {
     const envPasscode = process.env.ADMIN_PASSCODE?.trim();
@@ -345,6 +542,7 @@ export function registerInventoryRoutes(app: Express): void {
       claimed: Boolean(store.admin),
       authenticated: Boolean(session),
       adminEmail: session?.email ?? null,
+      resetEmailConfigured: Boolean(getSmtpConfig() || resolveAppsScriptUrl()),
     });
   });
 
@@ -390,6 +588,14 @@ export function registerInventoryRoutes(app: Express): void {
 
   // Admin Login
   app.post('/api/admin/login', (req, res) => {
+    const ipKey = `ip:${req.ip || 'unknown'}`;
+    if (pruneBucket(loginFailBuckets, ipKey, LOGIN_WINDOW_MS).length >= LOGIN_MAX_FAILS_PER_IP) {
+      res.status(429).json({
+        error: 'Too many failed sign-in attempts. Please wait 15 minutes and try again.',
+      });
+      return;
+    }
+
     const emailInput = cleanStr(req.body?.email, 120).toLowerCase();
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (!password) {
@@ -400,9 +606,11 @@ export function registerInventoryRoutes(app: Express): void {
     const envPasscode = process.env.ADMIN_PASSCODE?.trim();
     if (envPasscode) {
       if (!safeCompareText(password, envPasscode)) {
+        recordBucketEvent(loginFailBuckets, ipKey, LOGIN_WINDOW_MS);
         res.status(401).json({ error: 'Incorrect admin passcode.' });
         return;
       }
+      loginFailBuckets.delete(ipKey);
       const email = emailInput || store.admin?.email || 'satinder0277@gmail.com';
       const token = issueSessionToken(email);
       res.json({ token, adminEmail: email });
@@ -418,18 +626,125 @@ export function registerInventoryRoutes(app: Express): void {
     }
 
     if (emailInput && !safeCompareText(emailInput, store.admin.email)) {
+      recordBucketEvent(loginFailBuckets, ipKey, LOGIN_WINDOW_MS);
       res.status(401).json({ error: 'Incorrect admin email or password.' });
       return;
     }
 
     const candidateHash = hashPassword(password, store.admin.saltHex);
     if (!safeCompareText(candidateHash, store.admin.hashHex)) {
+      recordBucketEvent(loginFailBuckets, ipKey, LOGIN_WINDOW_MS);
       res.status(401).json({ error: 'Incorrect admin email or password.' });
       return;
     }
 
+    loginFailBuckets.delete(ipKey);
     const token = issueSessionToken(store.admin.email);
     res.json({ token, adminEmail: store.admin.email });
+  });
+
+  // Forgot Password: sends a fresh random login code to the registered admin email
+  // and updates the admin password hash ONLY after email delivery is confirmed.
+  app.post('/api/admin/forgot-password', async (req, res) => {
+    const emailInput = cleanStr(req.body?.email, 120).toLowerCase();
+    if (!emailInput || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(emailInput)) {
+      res.status(400).json({ error: 'Please enter a valid admin email address.' });
+      return;
+    }
+
+    if (process.env.ADMIN_PASSCODE?.trim()) {
+      res.status(400).json({
+        error:
+          'Admin login is currently controlled by ADMIN_PASSCODE in Settings → Secrets. Update that secret to change the passcode.',
+      });
+      return;
+    }
+
+    if (!store.admin) {
+      res.status(400).json({
+        error: 'No admin account has been set up yet. Complete the first-run setup first.',
+      });
+      return;
+    }
+
+    const smtpConfig = getSmtpConfig();
+    const appsScriptUrl = resolveAppsScriptUrl();
+    if (!smtpConfig && !appsScriptUrl) {
+      res.status(503).json({
+        code: 'EMAIL_NOT_CONFIGURED',
+        error:
+          'Email delivery is not configured yet. Add SMTP_USER and SMTP_PASS (Gmail App Password) in Settings → Secrets to send password reset codes.',
+      });
+      return;
+    }
+
+    const ipKey = `reset-ip:${req.ip || 'unknown'}`;
+    const emailKey = `reset-email:${emailInput}`;
+    const ipLimit = checkResetRateLimit(ipKey);
+    if (!ipLimit.allowed) {
+      res.status(429).json({
+        error: `Please wait ${ipLimit.retryAfterSec} seconds before requesting another reset code.`,
+      });
+      return;
+    }
+    const emailLimit = checkResetRateLimit(emailKey);
+    if (!emailLimit.allowed) {
+      res.status(429).json({
+        error: `Please wait ${emailLimit.retryAfterSec} seconds before requesting another reset code.`,
+      });
+      return;
+    }
+
+    recordBucketEvent(resetBuckets, ipKey, RESET_WINDOW_MS);
+    recordBucketEvent(resetBuckets, emailKey, RESET_WINDOW_MS);
+
+    const genericSuccess = {
+      ok: true,
+      message:
+        'If that email matches the registered admin account, a new login code has been sent. Use that code as your new password to sign in.',
+    };
+
+    // Never leak whether an arbitrary email is registered; never change password on mismatch
+    if (!safeCompareText(emailInput, store.admin.email)) {
+      res.json(genericSuccess);
+      return;
+    }
+
+    const newCode = generateResetCode();
+    try {
+      await sendAdminResetEmail(store.admin.email, newCode, appsScriptUrl);
+    } catch (err) {
+      const code = err instanceof Error ? err.message : '';
+      if (code === 'APPS_SCRIPT_RESET_NOT_ENABLED' || code === 'EMAIL_NOT_CONFIGURED') {
+        res.status(503).json({
+          code: 'EMAIL_NOT_CONFIGURED',
+          error:
+            'Email delivery for password resets is not enabled yet. Add SMTP_USER and SMTP_PASS (your Gmail App Password) in Settings → Secrets, or add the admin_password_reset handler to your Google Apps Script.',
+        });
+        return;
+      }
+      res.status(502).json({
+        error:
+          'Could not send the reset code email right now. Your existing admin password has not been changed.',
+      });
+      return;
+    }
+
+    // Only replace the stored password hash AFTER the reset email was confirmed sent
+    const saltHex = crypto.randomBytes(16).toString('hex');
+    const hashHex = hashPassword(newCode, saltHex);
+    store.admin = {
+      email: store.admin.email,
+      saltHex,
+      hashHex,
+      claimedAt: new Date().toISOString(),
+    };
+    saveStore(store);
+
+    // Revoke all active admin sessions immediately
+    activeSessions.clear();
+
+    res.json(genericSuccess);
   });
 
   // Admin Logout
