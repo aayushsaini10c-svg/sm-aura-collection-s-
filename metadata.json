@@ -1,0 +1,6 @@
+{
+  "name": "SM Aura Collection's — Jewellery Gifting",
+  "description": "Buy jewelry gifts for women at SM Aura Collection's. Explore rose gold, silver plated, and AD stone necklace sets, bracelets, earrings, and gift boxes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
