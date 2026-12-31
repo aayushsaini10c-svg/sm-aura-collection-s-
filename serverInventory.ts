@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { Express, NextFunction, Request, Response } from 'express';
 import nodemailer from 'nodemailer';
@@ -33,7 +34,24 @@ interface AdminSession {
   expiresAt: number;
 }
 
-const DATA_DIR = path.resolve(process.cwd(), '.data');
+function resolveWritableDataDir(): string {
+  const preferred = path.resolve(process.cwd(), '.data');
+  try {
+    fs.mkdirSync(preferred, { recursive: true });
+    fs.accessSync(preferred, fs.constants.W_OK);
+    return preferred;
+  } catch {
+    const fallback = path.join(os.tmpdir(), 'sm-aura-inventory');
+    try {
+      fs.mkdirSync(fallback, { recursive: true });
+    } catch {
+      // ignore — caller will fall back to in-memory state if fs is completely unavailable
+    }
+    return fallback;
+  }
+}
+
+const DATA_DIR = resolveWritableDataDir();
 const STORE_FILE = path.join(DATA_DIR, 'inventory-store.json');
 const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
@@ -252,9 +270,9 @@ function buildInitialProducts(): InventoryProduct[] {
 }
 
 function loadStore(): PersistedInventoryData {
-  ensureDirs();
-  if (fs.existsSync(STORE_FILE)) {
-    try {
+  try {
+    ensureDirs();
+    if (fs.existsSync(STORE_FILE)) {
       const parsed = JSON.parse(fs.readFileSync(STORE_FILE, 'utf8')) as Partial<PersistedInventoryData>;
       if (Array.isArray(parsed.products) && parsed.products.length > 0) {
         return {
@@ -265,9 +283,9 @@ function loadStore(): PersistedInventoryData {
           returns: Array.isArray(parsed.returns) ? parsed.returns : [],
         };
       }
-    } catch {
-      // fall through and re-seed safely
     }
+  } catch {
+    // fall through and re-seed safely
   }
   const initial: PersistedInventoryData = {
     version: 1,
@@ -281,10 +299,14 @@ function loadStore(): PersistedInventoryData {
 }
 
 function saveStore(data: PersistedInventoryData): void {
-  ensureDirs();
-  const tmpFile = `${STORE_FILE}.${crypto.randomUUID()}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), 'utf8');
-  fs.renameSync(tmpFile, STORE_FILE);
+  try {
+    ensureDirs();
+    const tmpFile = `${STORE_FILE}.${crypto.randomUUID()}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(tmpFile, STORE_FILE);
+  } catch {
+    // Keep serving from in-memory store if the host filesystem is read-only
+  }
 }
 
 const store: PersistedInventoryData = loadStore();
@@ -529,8 +551,10 @@ export interface RegisterInventoryOptions {
 function getEnvAdminPasscode(): string | null {
   return (
     process.env.ADMIN_PASSCODE?.trim() ||
+    process.env.ADMIN_PASSWORD?.trim() ||
     process.env.ADMIN?.trim() ||
     process.env.admin?.trim() ||
+    process.env.Admin?.trim() ||
     null
   );
 }
@@ -614,7 +638,7 @@ export function registerInventoryRoutes(
 
     const envPasscode = getEnvAdminPasscode();
     if (envPasscode) {
-      if (!safeCompareText(password, envPasscode)) {
+      if (!safeCompareText(password.trim(), envPasscode)) {
         recordBucketEvent(loginFailBuckets, ipKey, LOGIN_WINDOW_MS);
         res.status(401).json({ error: 'Incorrect admin passcode.' });
         return;

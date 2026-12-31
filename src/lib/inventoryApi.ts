@@ -111,7 +111,17 @@ export async function fetchAdminStatus(): Promise<AdminStatus> {
     headers.Authorization = `Bearer ${inMemoryAdminToken}`;
   }
   const res = await fetch('/api/admin/status', { headers });
-  return parseJsonOrThrow<AdminStatus>(res, 'Could not check admin status.');
+  const contentType = res.headers.get('content-type') || '';
+  if (!res.ok) {
+    const errBody = contentType.includes('application/json')
+      ? ((await res.json().catch(() => ({}))) as { error?: string })
+      : {};
+    throw new Error(errBody.error || `Admin server returned HTTP ${res.status}.`);
+  }
+  if (!contentType.includes('application/json')) {
+    throw new Error('Admin server API is not responding with JSON on this deployment.');
+  }
+  return (await res.json()) as AdminStatus;
 }
 
 export async function setupAdminAccount(

@@ -57,9 +57,13 @@ export function AdminAuthModal({ open, onClose, onAuthenticated }: AdminAuthModa
           onAuthenticatedRef.current(res.adminEmail);
         }
       })
-      .catch(() => {
+      .catch((err) => {
         if (!active) return;
-        setError('Unable to reach the admin server right now. Please try again.');
+        setError(
+          err instanceof Error && err.message
+            ? err.message
+            : 'Unable to reach the admin server right now. Please try again.',
+        );
       })
       .finally(() => {
         if (active) setLoadingStatus(false);
@@ -286,7 +290,7 @@ export function AdminAuthModal({ open, onClose, onAuthenticated }: AdminAuthModa
 
             <div className="space-y-1.5">
               <label htmlFor="admin-email" className="block text-xs font-medium text-[#444]">
-                Admin Email
+                {status?.envConfigured ? 'Admin Email (optional)' : 'Admin Email'}
               </label>
               <input
                 id="admin-email"
