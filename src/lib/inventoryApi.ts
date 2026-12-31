@@ -150,6 +150,12 @@ export async function loginAdmin(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, password }),
   });
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error(
+      `Admin login API returned HTTP ${res.status} (non-JSON response). Make sure the app is republished with its server running.`,
+    );
+  }
   const data = (await res.json().catch(() => ({}))) as {
     token?: string;
     adminEmail?: string;
@@ -157,7 +163,7 @@ export async function loginAdmin(
     error?: string;
   };
   if (!res.ok || !data.token || !data.adminEmail) {
-    throw new Error(data.error || 'Could not sign in as admin.');
+    throw new Error(data.error || `Could not sign in as admin (HTTP ${res.status}).`);
   }
   setAdminToken(data.token);
   return { token: data.token, adminEmail: data.adminEmail };
