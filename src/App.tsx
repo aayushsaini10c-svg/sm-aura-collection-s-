@@ -69,6 +69,9 @@ import {
 } from './lib/customerFirebase';
 import { syncCustomerProfileToSupabase } from './lib/supabaseClient';
 import { sortOrdersByDate } from './lib/exportOrders';
+import { AdminAuthModal } from './components/AdminAuthModal';
+import { InventoryDashboard } from './components/InventoryDashboard';
+import { fetchPublicCatalog, logoutAdmin } from './lib/inventoryApi';
 
 gsap.registerPlugin(ScrollTrigger);
 
@@ -96,12 +99,18 @@ export default function App() {
   const gridRef = useRef<HTMLDivElement>(null);
   const isFirstFilterRun = useRef(true);
 
+  const [catalogProducts, setCatalogProducts] = useState<Product[]>(PRODUCTS);
   const [cart, setCart] = useState<CartItem[]>(() => readStorage('smaura_cart', []));
   const [wishlist, setWishlist] = useState<string[]>(() => readStorage('smaura_wishlist', []));
   const [orders, setOrders] = useState<OrderRecord[]>(() => readStorage('smaura_orders', []));
   const [sheetConfig, setSheetConfig] = useState<GoogleSheetConfig | null>(() =>
     loadSavedSheetConfig(),
   );
+
+  // Admin & Inventory Management state (session token held strictly in memory)
+  const [adminEmail, setAdminEmail] = useState<string | null>(null);
+  const [adminModalOpen, setAdminModalOpen] = useState(false);
+  const [inventoryOpen, setInventoryOpen] = useState(false);
 
   const [filters, setFilters] = useState<FilterState>(DEFAULT_FILTERS);
   const [sortBy, setSortBy] = useState<SortOption>('date-desc');
@@ -159,6 +168,55 @@ export default function App() {
     });
     return unsubscribe;
   }, []);
+
+  // Hydrate live product catalog & stock counts from server
+  useEffect(() => {
+    let active = true;
+    fetchPublicCatalog()
+      .then((liveProducts) => {
+        if (active && liveProducts.length > 0) {
+          setCatalogProducts(liveProducts);
+        }
+      })
+      .catch(() => {
+        // Keep bundled catalog fallback if offline
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Optional ?admin=1 URL parameter opens Admin sign-in modal directly
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('admin') === '1') {
+      setAdminModalOpen(true);
+    }
+  }, []);
+
+  const handleOpenAdmin = () => {
+    if (adminEmail) {
+      setInventoryOpen(true);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    setAdminModalOpen(true);
+  };
+
+  const handleAdminAuthenticated = (email: string) => {
+    setAdminEmail(email);
+    setAdminModalOpen(false);
+    setInventoryOpen(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    showToast('Admin signed in — Inventory tab unlocked');
+  };
+
+  const handleAdminLogout = async () => {
+    await logoutAdmin();
+    setAdminEmail(null);
+    setInventoryOpen(false);
+    showToast('Signed out of Admin');
+  };
 
   const handleOpenAccount = (mode: AuthModalMode = 'signin') => {
     if (!customerUser) {
@@ -271,6 +329,7 @@ export default function App() {
   };
 
   const handleResetAll = () => {
+    setInventoryOpen(false);
     setFilters(DEFAULT_FILTERS);
     setActiveTier(null);
     setActiveCollection(null);
@@ -417,6 +476,40 @@ export default function App() {
     setOrders(nextOrders);
     setCart([]);
 
+    // Automatically deduct ordered quantities from live inventory & record sale/purchase totals
+    void fetch('/api/orders/deduct-stock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        id: enrichedOrder.id,
+        createdAtIso: enrichedOrder.createdAtIso,
+        customer: {
+          name: enrichedOrder.customer.name,
+          phone: enrichedOrder.customer.phone,
+          email: enrichedOrder.customer.email,
+          paymentMethod: enrichedOrder.customer.paymentMethod,
+        },
+        items: enrichedOrder.items.map((item) => ({
+          productId: item.productId,
+          title: item.title,
+          quantity: item.quantity,
+          price: item.price,
+        })),
+        total: enrichedOrder.total,
+        paymentStatus: enrichedOrder.paymentStatus,
+      }),
+    })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json().catch(() => ({}))) as { products?: Product[] };
+        if (Array.isArray(data.products) && data.products.length > 0) {
+          setCatalogProducts(data.products);
+        }
+      })
+      .catch(() => {
+        // non-blocking stock sync fallback
+      });
+
     // Push new orders server-side to the store's Google Apps Script Web App
     // so EVERY customer's order goes straight to the live Google Sheet (no Excel download).
     void fetch('/api/orders/sheet-sync', {
@@ -473,7 +566,7 @@ export default function App() {
   // Filtered & sorted product list
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const list = PRODUCTS.filter((p) => {
+    const list = catalogProducts.filter((p) => {
       // Quick nav slices
       if (activeNav === 'Gen-Z' && !p.isGenZ) return false;
 
@@ -569,7 +662,7 @@ export default function App() {
         sorted.sort((a, b) => b.dateAdded - a.dateAdded);
     }
     return sorted;
-  }, [filters, sortBy, activeCollection, searchQuery, activeNav]);
+  }, [catalogProducts, filters, sortBy, activeCollection, searchQuery, activeNav]);
 
   const cartCount = cart.reduce((sum, i) => sum + i.quantity, 0);
 
@@ -808,8 +901,30 @@ export default function App() {
         )
           .charAt(0)
           .toUpperCase()}
+        isAdmin={Boolean(adminEmail)}
+        inventoryActive={inventoryOpen}
+        onOpenInventory={() => {
+          setInventoryOpen(true);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
       />
 
+      {inventoryOpen && adminEmail ? (
+        <main className="flex-1">
+          <InventoryDashboard
+            adminEmail={adminEmail}
+            onCloseToStore={() => setInventoryOpen(false)}
+            onLogout={() => void handleAdminLogout()}
+            onSessionExpired={() => {
+              setAdminEmail(null);
+              setInventoryOpen(false);
+              setAdminModalOpen(true);
+            }}
+            onCatalogUpdated={(publicProducts) => setCatalogProducts(publicProducts)}
+            onNotify={showToast}
+          />
+        </main>
+      ) : (
       <main className="flex-1">
         {/* Breadcrumb */}
         <div className="gsap-breadcrumb max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 pt-4 pb-3">
@@ -1085,7 +1200,7 @@ export default function App() {
                 <FilterSidebar
                   filters={filters}
                   resultCount={filteredProducts.length}
-                  totalCount={PRODUCTS.length}
+                  totalCount={catalogProducts.length}
                   onChange={(next) => {
                     setFilters(next);
                     setActiveTier(null);
@@ -1139,7 +1254,9 @@ export default function App() {
           </div>
         </section>
       </main>
+      )}
 
+      {!(inventoryOpen && adminEmail) && (
       <Footer
         onFilterColor={(color) => {
           setFilters({ ...DEFAULT_FILTERS, colors: [color] });
@@ -1152,7 +1269,9 @@ export default function App() {
           handleSelectCategorySearch(tag);
         }}
         onOpenInfo={(key) => setInfoModalKey(key)}
+        onOpenAdmin={handleOpenAdmin}
       />
+      )}
 
       {/* Mobile Filter Slide-Over Drawer */}
       {filterDrawerOpen && (
@@ -1165,7 +1284,7 @@ export default function App() {
             <FilterSidebar
               filters={filters}
               resultCount={filteredProducts.length}
-              totalCount={PRODUCTS.length}
+              totalCount={catalogProducts.length}
               onChange={(next) => {
                 setFilters(next);
                 setActiveTier(null);
@@ -1202,6 +1321,7 @@ export default function App() {
       <CartDrawer
         open={cartOpen}
         items={cart}
+        products={catalogProducts}
         onClose={() => setCartOpen(false)}
         onUpdateQty={(key, delta) => {
           setCart((prev) =>
@@ -1231,6 +1351,7 @@ export default function App() {
 
       <SearchOverlay
         open={searchOpen}
+        products={catalogProducts}
         onClose={() => setSearchOpen(false)}
         onSelectProduct={(p) => setSelectedProduct({ product: p, variantIdx: 0 })}
         onApplySearch={handleSelectCategorySearch}
@@ -1238,6 +1359,7 @@ export default function App() {
 
       <WishlistDrawer
         open={wishlistOpen}
+        products={catalogProducts}
         productIds={wishlist}
         onClose={() => setWishlistOpen(false)}
         onRemove={handleToggleWishlist}
@@ -1347,6 +1469,13 @@ export default function App() {
         </div>
       )}
 
+      <AdminAuthModal
+        open={adminModalOpen}
+        onClose={() => setAdminModalOpen(false)}
+        onAuthenticated={handleAdminAuthenticated}
+      />
+
+      {!(inventoryOpen && adminEmail) && (
       <FloatingWidgets
         onSelectProduct={(p) => setSelectedProduct({ product: p, variantIdx: 0 })}
         onFilterMaxPrice={(max) => {
@@ -1356,6 +1485,7 @@ export default function App() {
         }}
         onCopyCode={handleCopyCode}
       />
+      )}
 
       {/* Toast Feedback */}
       {toast && (

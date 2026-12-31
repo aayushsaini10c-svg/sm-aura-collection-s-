@@ -6,7 +6,10 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import Razorpay from 'razorpay';
 import Stripe from 'stripe';
-import { PRODUCTS } from './src/data/catalog.ts';
+import {
+  getPublicCatalogProducts,
+  registerInventoryRoutes,
+} from './serverInventory.ts';
 import {
   computeOrderPricing,
   type OrderPricingSummary,
@@ -274,8 +277,21 @@ async function startServer(): Promise<void> {
     },
   );
 
+  // Higher JSON limit solely for authenticated product image uploads (2 MB binary ≈ 2.7 MB base64)
+  app.use('/api/inventory/upload', express.json({ limit: '4mb' }));
+
   // JSON parser for standard API routes
-  app.use('/api', express.json({ limit: '100kb' }));
+  const standardJsonParser = express.json({ limit: '100kb' });
+  app.use('/api', (req, res, next) => {
+    if (req.path === '/inventory/upload') {
+      next();
+      return;
+    }
+    standardJsonParser(req, res, next);
+  });
+
+  // Built-in Inventory Management, Admin Auth & Reporting routes
+  registerInventoryRoutes(app);
 
   // Expose only public publishable configuration status (never secrets!)
   app.get('/api/payments/razorpay/config', (_req, res) => {
@@ -360,7 +376,7 @@ async function startServer(): Promise<void> {
       }
 
       const couponCode = cleanText(body?.couponCode, 32) || undefined;
-      const pricing = computeOrderPricing(requestedItems, PRODUCTS, {
+      const pricing = computeOrderPricing(requestedItems, getPublicCatalogProducts(), {
         couponCode,
         paymentMethod,
       });
@@ -555,7 +571,7 @@ async function startServer(): Promise<void> {
       }
 
       const couponCode = cleanText(body?.couponCode, 32) || undefined;
-      const pricing = computeOrderPricing(requestedItems, PRODUCTS, {
+      const pricing = computeOrderPricing(requestedItems, getPublicCatalogProducts(), {
         couponCode,
         paymentMethod: 'Stripe',
       });

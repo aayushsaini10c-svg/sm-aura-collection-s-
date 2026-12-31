@@ -41,6 +41,9 @@ interface HeaderProps {
   onOpenAccount: () => void;
   customerSignedIn?: boolean;
   customerInitial?: string;
+  isAdmin?: boolean;
+  inventoryActive?: boolean;
+  onOpenInventory?: () => void;
 }
 
 export function Header({
@@ -61,6 +64,9 @@ export function Header({
   onOpenAccount,
   customerSignedIn = false,
   customerInitial,
+  isAdmin = false,
+  inventoryActive = false,
+  onOpenInventory,
 }: HeaderProps) {
   const [openMenu, setOpenMenu] = useState<MegaMenuKey>(null);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -348,6 +354,24 @@ export function Header({
             More
             <ChevronDown className={`w-3.5 h-3.5 transition-transform ${openMenu === 'more' ? 'rotate-180' : ''}`} />
           </button>
+
+          {isAdmin && onOpenInventory && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpenMenu(null);
+                onOpenInventory();
+              }}
+              onMouseEnter={() => setOpenMenu(null)}
+              className={`gsap-nav-item whitespace-nowrap shrink-0 py-1.5 px-3 rounded-full border text-[11.5px] xl:text-[12.5px] font-semibold transition-colors cursor-pointer ${
+                inventoryActive
+                  ? 'bg-[#9C1B57] border-[#9C1B57] text-white'
+                  : 'bg-[#FFF5F8] border-[#F2BFD2] text-[#9C1B57] hover:bg-[#FCE4EC]'
+              }`}
+            >
+              Inventory
+            </button>
+          )}
         </nav>
 
         {/* Right: Search, Wishlist, Account, Gmail & Sheet, Bag */}
@@ -800,6 +824,18 @@ export function Header({
                 >
                   Gmail &amp; Google Sheet Sync
                 </button>
+                {isAdmin && onOpenInventory && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenInventory();
+                      setMobileOpen(false);
+                    }}
+                    className="block text-sm font-semibold text-[#9C1B57] pt-1"
+                  >
+                    Inventory Management
+                  </button>
+                )}
               </div>
             </div>
           </div>

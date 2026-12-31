@@ -22,9 +22,11 @@ export interface ProductVariant {
 
 export interface Product {
   id: string;
+  sku?: string;
   title: string;
   price: number;
   compareAtPrice: number;
+  purchasePrice?: number;
   discountPercent: number;
   badge?: 'New Arrival' | 'Best Seller' | 'Sold out';
   rating?: number;
@@ -32,6 +34,9 @@ export interface Product {
   productType: string;
   color: string;
   inStock: boolean;
+  stockQty?: number;
+  lowStockThreshold?: number;
+  defectiveCount?: number;
   image: string;
   variants?: ProductVariant[];
   collections: string[];
@@ -40,6 +45,69 @@ export interface Product {
   details: string[];
   dateAdded: number;
   isGenZ?: boolean;
+}
+
+export interface InventoryProduct extends Product {
+  sku: string;
+  purchasePrice: number;
+  stockQty: number;
+  lowStockThreshold: number;
+  defectiveCount: number;
+  updatedAt: string;
+}
+
+export interface ReturnRecord {
+  id: string;
+  orderId?: string;
+  productId: string;
+  productTitle: string;
+  sku: string;
+  quantity: number;
+  condition: 'restocked' | 'defective';
+  remarks: string;
+  recordedAt: string;
+  recordedBy: string;
+}
+
+export interface InventoryOrderLedgerEntry {
+  id: string;
+  createdAtIso: string;
+  dateKey: string;
+  customerName: string;
+  customerPhone: string;
+  customerEmail: string;
+  items: Array<{
+    productId: string;
+    title: string;
+    sku: string;
+    quantity: number;
+    salePrice: number;
+    purchasePrice: number;
+  }>;
+  totalQty: number;
+  totalSalePrice: number;
+  totalPurchasePrice: number;
+  paymentMethod: string;
+  paymentStatus: string;
+}
+
+export type ReportPeriod = 'daily' | 'weekly' | 'monthly';
+
+export interface InventoryReport {
+  period: ReportPeriod;
+  anchorDate: string;
+  rangeLabel: string;
+  startDate: string;
+  endDate: string;
+  totalOrders: number;
+  totalUnitsSold: number;
+  totalSalePrice: number;
+  totalPurchasePrice: number;
+  grossProfit: number;
+  profitMarginPercent: number;
+  restockedReturns: number;
+  defectiveReturns: number;
+  orders: InventoryOrderLedgerEntry[];
 }
 
 export interface CartItem {

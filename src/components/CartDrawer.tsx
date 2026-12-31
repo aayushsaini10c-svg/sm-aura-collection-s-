@@ -26,6 +26,7 @@ import type { CartItem, OrderRecord, Product, ProductVariant } from '../types';
 interface CartDrawerProps {
   open: boolean;
   items: CartItem[];
+  products?: Product[];
   onClose: () => void;
   onUpdateQty: (key: string, delta: number) => void;
   onRemoveItem: (key: string) => void;
@@ -80,6 +81,7 @@ function formatMoney(amount: number): string {
 export function CartDrawer({
   open,
   items,
+  products = PRODUCTS,
   onClose,
   onUpdateQty,
   onRemoveItem,
@@ -267,9 +269,9 @@ export function CartDrawer({
   // Recommendations: in-stock items prioritized so customer sees diverse options
   const recommendations = useMemo(() => {
     const inCartIds = new Set(items.map((i) => i.productId));
-    const preferred = PRODUCTS.filter((p) => p.inStock && !inCartIds.has(p.id));
-    return (preferred.length >= 4 ? preferred : PRODUCTS.filter((p) => p.inStock)).slice(0, 8);
-  }, [items]);
+    const preferred = products.filter((p) => p.inStock && !inCartIds.has(p.id));
+    return (preferred.length >= 4 ? preferred : products.filter((p) => p.inStock)).slice(0, 8);
+  }, [items, products]);
 
   if (!open) return null;
 

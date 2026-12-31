@@ -13,9 +13,10 @@ interface FooterProps {
   onFilterColor: (color: string) => void;
   onSearchTag: (tag: string) => void;
   onOpenInfo: (key: string) => void;
+  onOpenAdmin?: () => void;
 }
 
-export function Footer({ onFilterColor, onSearchTag, onOpenInfo }: FooterProps) {
+export function Footer({ onFilterColor, onSearchTag, onOpenInfo, onOpenAdmin }: FooterProps) {
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const [email, setEmail] = useState('');
   const [subscribed, setSubscribed] = useState(false);
@@ -207,6 +208,17 @@ export function Footer({ onFilterColor, onSearchTag, onOpenInfo }: FooterProps) 
                     </button>
                   </li>
                 ))}
+                {onOpenAdmin && (
+                  <li>
+                    <button
+                      type="button"
+                      onClick={onOpenAdmin}
+                      className="text-[#888] hover:text-[#9C1B57] transition-colors cursor-pointer"
+                    >
+                      Admin
+                    </button>
+                  </li>
+                )}
               </ul>
             </div>
 

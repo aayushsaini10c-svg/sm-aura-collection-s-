@@ -31,6 +31,7 @@ import type { OrderRecord, Product } from '../types';
 /* ---------------- Search Overlay ---------------- */
 interface SearchOverlayProps {
   open: boolean;
+  products?: Product[];
   onClose: () => void;
   onSelectProduct: (product: Product) => void;
   onApplySearch: (term: string) => void;
@@ -38,6 +39,7 @@ interface SearchOverlayProps {
 
 export function SearchOverlay({
   open,
+  products = PRODUCTS,
   onClose,
   onSelectProduct,
   onApplySearch,
@@ -57,7 +59,7 @@ export function SearchOverlay({
 
   const trimmed = query.trim().toLowerCase();
   const matches = trimmed
-    ? PRODUCTS.filter(
+    ? products.filter(
         (p) =>
           p.title.toLowerCase().includes(trimmed) ||
           p.color.toLowerCase().includes(trimmed) ||
@@ -65,7 +67,7 @@ export function SearchOverlay({
           p.collections.some((c) => c.toLowerCase().includes(trimmed)) ||
           p.occasions.some((o) => o.toLowerCase().includes(trimmed)),
       ).slice(0, 6)
-    : PRODUCTS.slice(0, 4);
+    : products.slice(0, 4);
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col">
@@ -228,6 +230,7 @@ export function InfoModal({ modalKey, onClose }: InfoModalProps) {
 /* ---------------- Wishlist Drawer ---------------- */
 interface WishlistDrawerProps {
   open: boolean;
+  products?: Product[];
   productIds: string[];
   onClose: () => void;
   onRemove: (id: string) => void;
@@ -237,6 +240,7 @@ interface WishlistDrawerProps {
 
 export function WishlistDrawer({
   open,
+  products = PRODUCTS,
   productIds,
   onClose,
   onRemove,
@@ -244,7 +248,7 @@ export function WishlistDrawer({
   onSelectProduct,
 }: WishlistDrawerProps) {
   if (!open) return null;
-  const saved = PRODUCTS.filter((p) => productIds.includes(p.id));
+  const saved = products.filter((p) => productIds.includes(p.id));
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
